@@ -19,12 +19,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         val info = TextView(this).apply {
-            text = "Redmi Note 14 Pro (HyperOS) Kurulum:
-" +
-                   "1) Ekran Üstü iznini aç.
-" +
-                   "2) Erişilebilirlik gri görünürse: Ayarlar -> Uygulamalar -> RuletBot -> Sağ üst 3 nokta -> Kısıtlı ayarlara izin ver.
-" +
+            text = "Redmi Note 14 Pro (HyperOS) Kurulum:" +
+                   "1) Ekran Üstü iznini aç." +
+                   "2) Erişilebilirlik gri görünürse: Ayarlar -> Uygulamalar -> RuletBot -> Sağ üst 3 nokta -> Kısıtlı ayarlara izin ver." +
                    "3) Oyunu açıp sol üstten 'Kalibre Et' ile 9 noktaya dokun."
             textSize = 14f
             setPadding(0, 0, 0, 32)

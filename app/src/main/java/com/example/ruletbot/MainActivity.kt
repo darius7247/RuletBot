@@ -1,16 +1,25 @@
 package com.example.ruletbot
 
+import android.Manifest
+import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import java.util.Locale
 
 class MainActivity : AppCompatActivity() {
@@ -62,40 +71,105 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swKeepScreenOn: Switch
     private lateinit var swVibrate: Switch
 
+    // v5.0 Fizik & Dijital İkiz kontrolleri
+    private lateinit var dropOmegaInput: EditText
+    private lateinit var swSignalOnly: Switch
+    private lateinit var swAudioPhysics: Switch
+    private lateinit var physicsStatusText: TextView
     private lateinit var backtestResultText: TextView
+
+    private val projectionLauncher =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+            if (res.resultCode == Activity.RESULT_OK && res.data != null) {
+                PhysicsHub.pendingResultCode = res.resultCode
+                PhysicsHub.pendingResultData = res.data
+                val svcIntent = Intent(this, PhysicsCaptureService::class.java).apply {
+                    action = PhysicsCaptureService.ACTION_START
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svcIntent)
+                } else {
+                    startService(svcIntent)
+                }
+                physicsStatusText.text = "60 FPS Çark Fiziği + 44.1 kHz Ses Aktif!\nMasaya geçip 'Elips' ve 'Radar' tuşlarına bas."
+                physicsStatusText.setTextColor(Color.parseColor("#4ADE80"))
+            } else {
+                Toast.makeText(this, "Ekran yakalama izni verilmedi.", Toast.LENGTH_SHORT).show()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val s = BotPrefs.loadSettings(this)
+        val pCfg = PhysicsPrefs.load(this)
         val profiles = TableProfile.values()
         val selectedProfileIdx = profiles.indexOfFirst { it.id == s.profileId }.coerceAtLeast(0)
 
-        val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0F172A"))
-        }
+        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#0F172A")) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(36, 44, 36, 72)
         }
 
-        // Başlık
         root.addView(TextView(this).apply {
-            text = "RuletBot v4.0 — Otonom Beyin"
+            text = "RuletBot v5.0 — Fizik & Sinyal Lab"
             setTextColor(Color.parseColor("#38BDF8"))
             textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setPadding(0, 0, 0, 6)
         })
         root.addView(TextView(this).apply {
-            text = "Otonom Masa Kararı + Lobi Avcısı + 2 Nokta Kalibrasyon + Çoklu Fiş"
+            text = "1D FFT Faz Korelasyonu + EKF Balistik + 44.1 kHz Ses + Dijital İkiz + Otonom Beyin"
             setTextColor(Color.parseColor("#94A3B8"))
             textSize = 12f
-            setPadding(0, 0, 0, 20)
+            setPadding(0, 0, 0, 18)
         })
 
-        // 1. İzinler
-        root.addView(sectionHeader("1. Kurulum İzinleri"))
+        // 0. v5.0 CANLI ÇARK FİZİĞİ (60 FPS + SES)
+        root.addView(sectionHeader("0. v5.0 Canlı Çark Fiziği (FFT + EKF + 44.1 kHz Ses)"))
+        physicsStatusText = TextView(this).apply {
+            val t = PhysicsHub.telemetry
+            text = if (PhysicsHub.isCaptureRunning) {
+                "AKTİF (${t.fps} FPS) | ${t.twin.verdict}"
+            } else {
+                "Pasif — Önce Ses İznini ver, sonra '60 FPS Fizik Motorunu Başlat' de."
+            }
+            setTextColor(if (PhysicsHub.isCaptureRunning) Color.parseColor("#4ADE80") else Color.parseColor("#CBD5E1"))
+            textSize = 12f
+            setBackgroundColor(Color.parseColor("#1E293B"))
+            setPadding(22, 16, 22, 16)
+        }
+        root.addView(physicsStatusText)
+
+        root.addView(actionButton("A. Dahili Ses Fiziği İznini Aç (44.1 kHz)", "#1E293B") {
+            val perms = mutableListOf(Manifest.permission.RECORD_AUDIO)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                perms.add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            ActivityCompat.requestPermissions(this, perms.toTypedArray(), 901)
+        })
+
+        root.addView(actionButton("B. 60 FPS Çark Fiziği + Ses Motorunu BAŞLAT", "#059669") {
+            val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            projectionLauncher.launch(mpm.createScreenCaptureIntent())
+        })
+
+        root.addView(actionButton("C. Fizik Motorunu Durdur", "#991B1B") {
+            val stopIntent = Intent(this, PhysicsCaptureService::class.java).apply {
+                action = PhysicsCaptureService.ACTION_STOP
+            }
+            startService(stopIntent)
+            physicsStatusText.text = "Fizik motoru durduruldu."
+            physicsStatusText.setTextColor(Color.parseColor("#F87171"))
+        })
+
+        swSignalOnly = addLabeledSwitch(root, "Sadece Sinyal / Radar Modu (Ekrana tıklama yapma)", pCfg.signalOnlyMode)
+        swAudioPhysics = addLabeledSwitch(root, "44.1 kHz Dahili Ses Darbe Analizi (Elmas/Sekme)", pCfg.audioPhysicsEnabled)
+        dropOmegaInput = addLabeledInput(root, "Top Düşüş Eşik Hızı (rad/sn — varsayılan 4.2)", "%.1f".format(Locale.US, pCfg.dropOmegaRadPerSec))
+
+        // 1. Kurulum İzinleri
+        root.addView(sectionHeader("1. Temel Kurulum İzinleri"))
         root.addView(actionButton("1. Üstte Gösterme İznini Aç", "#1E293B") {
             if (!Settings.canDrawOverlays(this)) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
@@ -107,7 +181,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         })
 
-        // 2. Ana Kontrol (Sade Seçim)
+        // 2. Ana Mod & Otonom Beyin
         root.addView(sectionHeader("2. Ana Mod ve Otonom Beyin"))
         profileSpinner = addLabeledSpinner(root, "Kalibrasyon Masa Profili", profiles.map { it.displayName }, selectedProfileIdx)
         modeSpinner = addLabeledSpinner(root, "Çalışma Modu", BotMode.values().map { it.displayName }, s.botMode.ordinal)
@@ -116,10 +190,10 @@ class MainActivity : AppCompatActivity() {
 
         // 3. Lobi Avcısı & Seri Tetikleyicileri
         root.addView(sectionHeader("3. Lobi Avcısı ve Seri Eşikleri"))
-        lobbyPreStreakInput = addLabeledInput(root, "Lobi Ön Eleme Eşiği (Karttaki 6 sayıdan kaç seri? 1-6)", s.lobbyPreFilterStreak.toString(), isDecimal = false)
-        tableConfirmStreakInput = addLabeledInput(root, "Masa İçi Kesin Giriş Eşiği (İçeri girince kaç seri?)", s.tableConfirmStreak.toString(), isDecimal = false)
-        maxMartingaleInput = addLabeledInput(root, "Maksimum Katlama Adımı (Otonom / Avcı)", s.maxMartingaleSteps.toString(), isDecimal = false)
-        maxTableMinBetInput = addLabeledInput(root, "Maks. Masa Alt Limiti (örn. 1.0 üstünü atla)", "%.2f".format(Locale.US, s.maxTableMinBet))
+        lobbyPreStreakInput = addLabeledInput(root, "Lobi Ön Eleme Eşiği (1-6)", s.lobbyPreFilterStreak.toString(), isDecimal = false)
+        tableConfirmStreakInput = addLabeledInput(root, "Masa İçi Kesin Giriş Eşiği", s.tableConfirmStreak.toString(), isDecimal = false)
+        maxMartingaleInput = addLabeledInput(root, "Maksimum Katlama Adımı", s.maxMartingaleSteps.toString(), isDecimal = false)
+        maxTableMinBetInput = addLabeledInput(root, "Maks. Masa Alt Limiti", "%.2f".format(Locale.US, s.maxTableMinBet))
         tableCooldownMinInput = addLabeledInput(root, "Masa Soğuma Süresi (Dakika)", s.tableCooldownMin.toString(), isDecimal = false)
         over24Spinner = addLabeledSpinner(root, "24 Üstü (25-36) Karşı Bahis", High24CounterMode.values().map { it.displayName }, s.over24CounterMode.ordinal)
         zeroRuleSpinner = addLabeledSpinner(root, "Sıfır (0) Kuralı", ZeroStreakRule.values().map { it.displayName }, s.zeroRule.ordinal)
@@ -133,49 +207,57 @@ class MainActivity : AppCompatActivity() {
 
         // 4. Kasa & Risk Yönetimi
         root.addView(sectionHeader("4. Kasa ve Risk Yönetimi"))
-        chipInput = addLabeledInput(root, "Taban Fiş Değeri (örn. 0.50 veya 0.20)", "%.2f".format(Locale.US, s.baseChipValue))
-        startUnitsInput = addLabeledInput(root, "Başlangıç Birimi (Fiş adedi)", s.startUnits.toString(), isDecimal = false)
-        maxUnitsInput = addLabeledInput(root, "Maksimum Bahis Birimi Sınırı", s.maxUnitsCap.toString(), isDecimal = false)
-        takeProfitInput = addLabeledInput(root, "Kâr Al / Take Profit % (0 = kapalı)", "%.1f".format(Locale.US, s.takeProfitPct))
-        stopLossInput = addLabeledInput(root, "Zarar Durdur / Stop-Loss % (0 = kapalı)", "%.1f".format(Locale.US, s.stopLossPct))
-        trailingActInput = addLabeledInput(root, "Kâr Kilidi Başlangıç % (örn. 10)", "%.1f".format(Locale.US, s.trailingStopActivatePct))
-        trailingLockInput = addLabeledInput(root, "Kâr Kilidi Taban % (örn. 5)", "%.1f".format(Locale.US, s.trailingStopLockPct))
+        chipInput = addLabeledInput(root, "Taban Fiş Değeri (örn. 0.50)", "%.2f".format(Locale.US, s.baseChipValue))
+        startUnitsInput = addLabeledInput(root, "Başlangıç Birimi", s.startUnits.toString(), isDecimal = false)
+        maxUnitsInput = addLabeledInput(root, "Maksimum Bahis Birimi", s.maxUnitsCap.toString(), isDecimal = false)
+        takeProfitInput = addLabeledInput(root, "Kâr Al / Take Profit %", "%.1f".format(Locale.US, s.takeProfitPct))
+        stopLossInput = addLabeledInput(root, "Zarar Durdur / Stop-Loss %", "%.1f".format(Locale.US, s.stopLossPct))
+        trailingActInput = addLabeledInput(root, "Kâr Kilidi Başlangıç %", "%.1f".format(Locale.US, s.trailingStopActivatePct))
+        trailingLockInput = addLabeledInput(root, "Kâr Kilidi Taban %", "%.1f".format(Locale.US, s.trailingStopLockPct))
         maxRoundsInput = addLabeledInput(root, "Maksimum El Sınırı (0 = sınırsız)", s.maxRoundsLimit.toString(), isDecimal = false)
-        coolDownLossInput = addLabeledInput(root, "Soğuma Molası: Kaç üst üste kayıpta? (0 = kapalı)", s.coolDownLossStreak.toString(), isDecimal = false)
+        coolDownLossInput = addLabeledInput(root, "Soğuma Molası: Kayıp sayısı", s.coolDownLossStreak.toString(), isDecimal = false)
         coolDownSkipInput = addLabeledInput(root, "Soğuma Molası: Kaç el izlesin?", s.coolDownSkipRounds.toString(), isDecimal = false)
-        roundDelayInput = addLabeledInput(root, "Tur Bekleme Süresi (Saniye — Canlı: 24, Demo: 10)", s.roundDelaySec.toString(), isDecimal = false)
+        roundDelayInput = addLabeledInput(root, "Tur Bekleme Süresi (Saniye)", s.roundDelaySec.toString(), isDecimal = false)
 
-        // 5. Klasik Manuel Strateji (Sadece Klasik Mod için)
-        root.addView(sectionHeader("5. Klasik Tek Masa Ayarları (Opsiyonel)"))
+        // 5. Klasik Manuel Strateji
+        root.addView(sectionHeader("5. Klasik Tek Masa Ayarları"))
         strategySpinner = addLabeledSpinner(root, "Manuel Strateji", StrategyType.values().map { it.displayName }, s.strategy.ordinal)
         dynamicSideSpinner = addLabeledSpinner(root, "1:1 Renk Seçimi", DynamicSideMode.values().map { it.displayName }, s.dynamicSide.ordinal)
-        customSeqInput = addLabeledInput(root, "Özel Dizi (Custom — virgülle ayır)", s.customSequenceStr, isText = true)
+        customSeqInput = addLabeledInput(root, "Özel Dizi (Custom)", s.customSequenceStr, isText = true)
         originalTargetInput = addLabeledInput(root, "Orijinal Strateji Hedef Birimi", s.originalTargetUnits.toString(), isDecimal = false)
-        swSingleTableWait = addLabeledSwitch(root, "Klasik Modda da Seri Eşiğini Bekle", s.singleTableWaitTrigger)
+        swSingleTableWait = addLabeledSwitch(root, "Klasik Modda Seri Eşiğini Bekle", s.singleTableWaitTrigger)
 
-        // 6. Akıllı Otomasyon
+        // 6. Otomasyon
         root.addView(sectionHeader("6. Akıllı Otomasyon & Koruma"))
-        swAutoMultiChip = addLabeledSwitch(root, "Çoklu Fiş Kombinasyonu (Yüksek bahiste büyük fiş kullan)", s.autoMultiChip)
-        swProtectCoords = addLabeledSwitch(root, "Kayıtlı Noktaları Koru (Lobi girişinde üstüne yazma)", s.protectSavedCoords)
-        swDryRun = addLabeledSwitch(root, "Sanal Test Modu (Dry-Run — Tıklamadan test)", s.dryRunMode)
-        swAutoSpin = addLabeledSwitch(root, "Oto Döndür / Spin Tuşuna Bas (Demo masalar)", s.autoSpinEnabled)
+        swAutoMultiChip = addLabeledSwitch(root, "Çoklu Fiş Kombinasyonu", s.autoMultiChip)
+        swProtectCoords = addLabeledSwitch(root, "Kayıtlı Noktaları Koru", s.protectSavedCoords)
+        swDryRun = addLabeledSwitch(root, "Sanal Test Modu (Dry-Run)", s.dryRunMode)
+        swAutoSpin = addLabeledSwitch(root, "Oto Döndür / Spin Tuşuna Bas", s.autoSpinEnabled)
         swTapChipEveryRound = addLabeledSwitch(root, "Her El Fişe Tekrar Tıkla", s.tapChipEveryRound)
-        swNaturalTap = addLabeledSwitch(root, "Doğal Tıklama (Rastgele piksel sapması & gecikme)", s.naturalTapEnabled)
-        swAutoRescan = addLabeledSwitch(root, "Bakiye Kaybolursa Ekranı Yeniden Tara", s.autoRescanOnFail)
-        swKeepScreenOn = addLabeledSwitch(root, "Bot Çalışırken Ekranı Uyanık Tut", s.keepScreenOn)
-        swVibrate = addLabeledSwitch(root, "Durduğunda veya Uyarıda Titreşim Ver", s.vibrateOnAlert)
+        swNaturalTap = addLabeledSwitch(root, "Doğal Tıklama Sapması", s.naturalTapEnabled)
+        swAutoRescan = addLabeledSwitch(root, "Bakiye Kaybolursa Yeniden Tara", s.autoRescanOnFail)
+        swKeepScreenOn = addLabeledSwitch(root, "Ekranı Uyanık Tut", s.keepScreenOn)
+        swVibrate = addLabeledSwitch(root, "Uyarıda Titreşim Ver", s.vibrateOnAlert)
 
-        // Kaydet butonu
-        root.addView(actionButton("AYARLARI KAYDET (v4.0)", "#0284C7") {
-            val updated = collectSettings()
-            BotPrefs.saveSettings(this, updated)
-            Toast.makeText(this, "v4.0 ayarları kaydedildi!", Toast.LENGTH_SHORT).show()
+        root.addView(actionButton("TÜM v5.0 AYARLARINI KAYDET", "#0284C7") {
+            BotPrefs.saveSettings(this, collectSettings())
+            val oldP = PhysicsPrefs.load(this)
+            val newDropW = dropOmegaInput.text.toString().replace(",", ".").toDoubleOrNull() ?: 4.2
+            PhysicsPrefs.save(
+                this,
+                oldP.copy(
+                    dropOmegaRadPerSec = newDropW.coerceIn(2.0, 8.0),
+                    signalOnlyMode = swSignalOnly.isChecked,
+                    audioPhysicsEnabled = swAudioPhysics.isChecked
+                )
+            )
+            Toast.makeText(this, "v5.0 ayarları kaydedildi!", Toast.LENGTH_SHORT).show()
         })
 
-        // 1000 El Simülatör
-        root.addView(sectionHeader("7. Hızlı Simülatör (1000 El Testi)"))
+        // 7. Simülatör
+        root.addView(sectionHeader("7. Hızlı Simülatör (1000 El)"))
         backtestResultText = TextView(this).apply {
-            text = "Otonom Beyin veya seçili stratejiyi 500 birimle 1 saniyede test et."
+            text = "Seçili modu 500 birimle 1 saniyede test et."
             setTextColor(Color.parseColor("#CBD5E1"))
             textSize = 12f
             setBackgroundColor(Color.parseColor("#1E293B"))
@@ -186,25 +268,27 @@ class MainActivity : AppCompatActivity() {
             val report = StrategyEngine.runQuickBacktest(cur, startBalance = 500.0, rounds = 1000)
             val net = report.endBalance - 500.0
             val sign = if (net >= 0.0) "+" else ""
-            val title = if (cur.botMode == BotMode.AUTONOMOUS_BRAIN || cur.botMode == BotMode.HYBRID_FIND_AND_STAY) {
-                "Otonom Beyin (${cur.brainPersonality.displayName})"
-            } else {
-                cur.strategy.displayName
-            }
             backtestResultText.text =
-                "Mod: $title\n" +
                 "Oynanan El: ${report.roundsPlayed} (${report.wins}G / ${report.losses}K)\n" +
-                "Bitiş Bakiyesi: %.2f (%s%.2f)\n".format(report.endBalance, sign, net) +
-                "Maks. Düşüş (Drawdown): %.1f%%\n".format(report.maxDrawdownPct) +
+                "Bitiş: %.2f (%s%.2f) | Maks DD: %.1f%%\n".format(report.endBalance, sign, net, report.maxDrawdownPct) +
                 "Sonuç: ${report.stopReason}"
-            backtestResultText.setTextColor(
-                if (net >= 0.0) Color.parseColor("#4ADE80") else Color.parseColor("#F87171")
-            )
+            backtestResultText.setTextColor(if (net >= 0.0) Color.parseColor("#4ADE80") else Color.parseColor("#F87171"))
         })
         root.addView(backtestResultText)
 
         scroll.addView(root)
         setContentView(scroll)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::physicsStatusText.isInitialized) {
+            val t = PhysicsHub.telemetry
+            val audioOk = ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            physicsStatusText.text =
+                "Durum: ${if (PhysicsHub.isCaptureRunning) "AKTİF (${t.fps} FPS)" else "PASİF"} | Ses İzni: ${if (audioOk) "OK" else "YOK"}\n" +
+                "Dijital İkiz: ${t.twin.verdict} | R=${"%.2f".format(t.signature.rayleighR)}"
+        }
     }
 
     private fun collectSettings(): BotSettings {
@@ -264,7 +348,7 @@ class MainActivity : AppCompatActivity() {
         setTextColor(Color.parseColor("#38BDF8"))
         textSize = 15f
         setTypeface(null, Typeface.BOLD)
-        setPadding(0, 30, 0, 10)
+        setPadding(0, 28, 0, 10)
     }
 
     private fun actionButton(label: String, bgHex: String, onClick: () -> Unit): Button = Button(this).apply {
@@ -280,11 +364,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addLabeledInput(
-        parent: LinearLayout,
-        label: String,
-        initial: String,
-        isDecimal: Boolean = true,
-        isText: Boolean = false
+        parent: LinearLayout, label: String, initial: String,
+        isDecimal: Boolean = true, isText: Boolean = false
     ): EditText {
         parent.addView(TextView(this).apply {
             text = label
@@ -326,10 +407,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addLabeledSpinner(
-        parent: LinearLayout,
-        label: String,
-        items: List<String>,
-        selectedIndex: Int
+        parent: LinearLayout, label: String, items: List<String>, selectedIndex: Int
     ): Spinner {
         parent.addView(TextView(this).apply {
             text = label
@@ -343,18 +421,13 @@ class MainActivity : AppCompatActivity() {
             adapter = object : ArrayAdapter<String>(this@MainActivity, android.R.layout.simple_spinner_item, items) {
                 override fun getView(position: Int, convertView: View?, parentView: ViewGroup): View {
                     val v = super.getView(position, convertView, parentView) as TextView
-                    v.setTextColor(Color.WHITE)
-                    v.textSize = 13f
-                    v.setPadding(14, 14, 14, 14)
+                    v.setTextColor(Color.WHITE); v.textSize = 13f; v.setPadding(14, 14, 14, 14)
                     return v
                 }
-
                 override fun getDropDownView(position: Int, convertView: View?, parentView: ViewGroup): View {
                     val v = super.getDropDownView(position, convertView, parentView) as TextView
-                    v.setTextColor(Color.WHITE)
-                    v.setBackgroundColor(Color.parseColor("#1E293B"))
-                    v.textSize = 13f
-                    v.setPadding(24, 20, 24, 20)
+                    v.setTextColor(Color.WHITE); v.setBackgroundColor(Color.parseColor("#1E293B"))
+                    v.textSize = 13f; v.setPadding(24, 20, 24, 20)
                     return v
                 }
             }

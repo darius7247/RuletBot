@@ -405,8 +405,8 @@ object PhysicsHub {
         val ms = System.currentTimeMillis(); fpsC++
         if (fpsStart == 0L) fpsStart = ms
         if (ms - fpsStart >= 1000L) { curFps = fpsC; fpsC = 0; fpsStart = ms }
-        val dt = (ts - lastT).coerceIn(0.005, 0.        val dt = (ts - lastT).coerceIn(0.005, 0.25); lastT = ts
-
+                val dt = (ts - lastT).coerceIn(0.005, 0.25); lastT = ts
+        
         var maxG = 0.0; var gIdx = -1
         for (i in 0 until RING_SAMPLES) if (inGreen[i] > maxG) { maxG = inGreen[i]; gIdx = i }
         if (gIdx >= 0 && maxG > 0.42) zeroRad = gIdx * (2.0 * PI / RING_SAMPLES)
